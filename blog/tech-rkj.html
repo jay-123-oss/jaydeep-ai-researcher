@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <title>Tech-RKJ: Zero-Backpropagation Continual Learning in Rust &amp; Python — Jaydeep Prajapati</title>
+    <meta name="description" content="How Tech-RKJ uses multi-head orthogonal subspace projection and Rust SIMD Recursive Least Squares to eliminate catastrophic forgetting without backpropagation.">
+    <link rel="stylesheet" type="text/css" href="../style.css">
+  </head>
+  <body>
+    <nav class="container topnav" aria-label="Primary">
+      <a class="topnav-brand" href="../index.html">Jaydeep Prajapati</a>
+      <div class="topnav-links">
+        <a href="../index.html#history">Timeline</a>
+        <a href="../index.html#bio">Bio</a>
+        <a href="../index.html#writing-band">Blog</a>
+        <a href="../index.html#pet-projects">Projects</a>
+        <a href="../index.html#publications-section">Research &amp; Papers</a>
+        <a href="https://github.com/jay-123-oss/Tech-rkj-framwork">GitHub</a>
+      </div>
+    </nav>
+
+    <hr>
+
+    <article class="container blog-article">
+      <p class="blog-back"><a href="../index.html#writing-band">&larr; Back to home</a></p>
+
+      <h1 class="blog-title">Tech-RKJ: Zero-Backpropagation Continual Learning in Rust &amp; Python</h1>
+      <div class="blog-meta">
+        December 2026 &middot; Jaydeep Prajapati &middot;
+        <a href="https://github.com/jay-123-oss/Tech-rkj-framwork">GitHub</a> &middot;
+        <a href="https://pypi.org/project/tech-rkj/">PyPI (<code>pip install tech-rkj</code>)</a>
+      </div>
+
+      <figure class="blog-figure">
+        <a href="../assets/papers/tech-rkj/page-1.jpg" target="_blank" rel="noopener noreferrer">
+          <img src="../assets/papers/tech-rkj/page-1.jpg" alt="Tech-RKJ Technical Report Page 1" />
+        </a>
+        <figcaption>
+          Tech-RKJ technical report overview. Click image to view full resolution, or browse
+          <a href="../assets/papers/tech-rkj/page-2.jpg" target="_blank" rel="noopener noreferrer">Architecture (p.2)</a>,
+          <a href="../assets/papers/tech-rkj/page-3.jpg" target="_blank" rel="noopener noreferrer">RLS Theory (p.3)</a>,
+          <a href="../assets/papers/tech-rkj/page-4.jpg" target="_blank" rel="noopener noreferrer">Rust SIMD Runtime (p.4)</a>,
+          <a href="../assets/papers/tech-rkj/page-5.jpg" target="_blank" rel="noopener noreferrer">Benchmarks (p.5)</a>, and
+          <a href="../assets/papers/tech-rkj/page-6.jpg" target="_blank" rel="noopener noreferrer">Limitations &amp; Conclusion (p.6)</a>.
+        </figcaption>
+      </figure>
+
+      <h2>The Problem: Catastrophic Forgetting &amp; Backprop Overhead</h2>
+      <p>
+        Modern foundation models (like DistilBERT, ViT, or ResNet) already produce strong representations across language and vision. Yet adapting their classification heads to streaming, non-stationary data remains bottlenecked by two issues:
+      </p>
+      <ul>
+        <li><strong>Catastrophic Interference:</strong> Updating a linear or MLP readout head with SGD or Adam on a new task without replay buffers overwrites prior decision boundaries, driving prior-task accuracy toward zero.</li>
+        <li><strong>Hardware &amp; Latency Bottlenecks:</strong> Iterative backpropagation requires multi-epoch passes, autograd graph retention, and often GPU hardware—making sub-millisecond online adaptation on commodity CPUs impractical.</li>
+      </ul>
+
+      <h2>How Tech-RKJ Works</h2>
+      <p>
+        <a href="https://github.com/jay-123-oss/Tech-rkj-framwork">Tech-RKJ</a> decouples representation extraction from continual adaptation. Given L2-normalized features from a frozen backbone, it applies multi-head orthogonal subspace projections and maintains an explicit regularized inverse covariance memory matrix <strong>P<sub>t</sub></strong> using exact Recursive Least Squares (RLS):
+      </p>
+      <ul>
+        <li><strong>Single-Pass Closed-Form Solve:</strong> Solves <code>(Z<sup>T</sup>Z + &alpha;I)<sup>-1</sup>Z<sup>T</sup>Y</code> in parallel with Rayon and zero-allocation kernels.</li>
+        <li><strong>Exact Rank-1 Streaming Updates:</strong> Using the Sherman–Morrison–Woodbury identity (<code>update_online()</code>), each new sample updates <strong>W<sub>t</sub></strong> and <strong>P<sub>t</sub></strong> in <code>O(D<sup>2</sup>)</code> without storing raw historical data or running backpropagation.</li>
+        <li><strong>Null-Space Protection:</strong> When <code>&lambda; = 1.0</code>, new updates are constrained to the orthogonal complement of previously spanned eigendirections, preserving prior task knowledge.</li>
+      </ul>
+
+      <h2>Rust SIMD Runtime &amp; <code>.rkj</code> v2.0 Format</h2>
+      <p>
+        To avoid Python loop and memory-allocation overhead, the numerical core is written in Rust and exposed via zero-copy <strong>PyO3</strong> tensor views:
+      </p>
+      <ul>
+        <li><strong>Runtime CPU Dispatch:</strong> Automatically selects hand-tuned <code>AVX-512</code>, <code>AVX2 + FMA</code>, or <code>ARM NEON</code> kernels at initialization.</li>
+        <li><strong>Zero-Allocation Hot Path:</strong> Gain vectors, residuals, and scratchpad buffers are pre-allocated once during setup.</li>
+        <li><strong>Native <code>.rkj</code> v2.0 Checkpointer:</strong> Fixed 64-byte aligned header with CRC32/SHA-256 integrity checks and <code>mmap</code> zero-copy deserialization.</li>
+        <li><strong>Ecosystem Integration:</strong> Drop-in scikit-learn estimator compliance (<code>Pipeline</code>, <code>GridSearchCV</code>, <code>cross_val_score</code>) plus <code>TorchSubspaceHead</code> for PyTorch backbones.</li>
+      </ul>
+
+      <h2>Verified Results</h2>
+      <p>
+        On a sequential split-task benchmark using a frozen <code>distilbert-base-uncased</code> backbone over the AG News corpus (without replay buffers):
+      </p>
+      <ul>
+        <li><strong>95.4% prior-task retention</strong> (93.16% Task 1 accuracy after learning Task 2, compared to <strong>0.00%</strong> retention for a standard PyTorch Adam readout).</li>
+        <li><strong>87.95%</strong> overall 4-class accuracy.</li>
+        <li><strong>618.0 &mu;s</strong> single-sample CPU update latency (at <code>D = 768</code>).</li>
+        <li><strong>9.08 MB</strong> memory and disk footprint in <code>.rkj</code> v2.0 format.</li>
+      </ul>
+
+      <h2>Quick Start</h2>
+      <pre><code>pip install tech-rkj
+# Or with PyTorch hybrid support:
+pip install "tech-rkj[torch]"</code></pre>
+
+      <p class="blog-back" style="margin-top: 32px;">
+        <a href="../index.html#writing-band">&larr; Back to home</a>
+      </p>
+    </article>
+
+    <br><br><br>
+  </body>
+</html>

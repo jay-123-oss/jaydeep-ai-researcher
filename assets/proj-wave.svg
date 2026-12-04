@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80">
+  <rect width="80" height="80" rx="5" fill="#fafafa"/>
+  <path d="M12 44 Q22 24 32 44 T52 44 T68 44" fill="none" stroke="#222" stroke-width="2.2"/>
+  <text x="40" y="64" text-anchor="middle" font-family="monospace" font-size="10" fill="#666">WAVE</text>
+</svg>
